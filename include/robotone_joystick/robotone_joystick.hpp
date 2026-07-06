@@ -17,10 +17,10 @@
  * along with [Project Name].  If not, see <http://www.gnu.org/licenses/>.
  *
  * @file robotone_joystick.hpp
- * @version 0.0.14
- * @date 2025-01-24
- * @note Update joystick signal scale and update get paramareters value procedures
- * @brief This C++ header file defines a ROS2 node called RobotoneJoystick to
+ * @version 0.1.1
+ * @date 2026-06-28
+ * @note clean code and optmized
+ * @brief This header file defines a ROS2 node called RobotoneJoystick to
  * handle joystick inputs for the Robotone project. The node manages joystick
  * connections, reads input data (buttons and axes), and publishes the data as
  * ROS2 messages. It also includes methods for feedback handling, input reading,
@@ -135,12 +135,12 @@ public:
    */
   struct Config
   {
-    rclcpp::Parameter topic_name;         ///< Name of the topic to publish joystick data.
-    rclcpp::Parameter debug;              ///< Debug flag.
-    rclcpp::Parameter dev;                ///< Joystick device path
-    rclcpp::Parameter autorepeat_rate;    ///< Rate at which to autorepeat joystick events.
-    rclcpp::Parameter coalesce_interval;  ///< Interval to coalesce multiple events.
-    rclcpp::Parameter deadzone;           ///< Deadzone value for the joystick.
+    std::string topic_name; ///< Name of the topic to publish joystick data.
+    bool debug;             ///< Debug flag.
+    std::string dev;        ///< Joystick device path.
+    int autorepeat_rate;    ///< Rate at which to autorepeat joystick events.
+    int coalesce_interval;  ///< Interval to coalesce multiple events.
+    double deadzone;        ///< Deadzone value for the joystick.
   };
 
 protected:
@@ -182,13 +182,13 @@ protected:
    * it as joystick events. It sets flags to indicate axis and button events and
    * updates corresponding data structures accordingly.
    *
-   * @param joystick A pointer to the Joystick struct containing joystick
+   * @param joystick A reference to the Joystick struct containing joystick
    * information.
-   * @param config A pointer to the Config struct containing configuration
+   * @param config A reference to the Config struct containing configuration
    * parameters.
    * @ingroup joystick_methods
    */
-  void ReadJoystickInput(Joystick * joystick, Config * config);
+  void ReadJoystickInput(Joystick & joystick);
 
   /**
    * @brief Opens the joystick device and initializes its properties.
@@ -231,6 +231,7 @@ private:
   double deadzone_;
   double deadzone_scale_;
   double scale_;
+
 };
 }  // end namespace teleop
 

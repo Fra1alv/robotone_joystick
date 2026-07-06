@@ -17,9 +17,9 @@
  * along with RobotOne.  If not, see <http://www.gnu.org/licenses/>.
  *
  * @file robotone_joystick.cpp
- * @version 0.0.14
- * @date 2025-01-24
- * @note Update joystick signal scale and update get paramareters value procedures
+ * @version 0.1.1
+ * @date 2026-06-28
+ * @note clean code and optmized
  * @brief This file implements a node robotone_joystick_node to handle
  * joystick inputs for the Robotone project. It reads joystick
  * events->button_state and axes, manages device connections, and publishes the
@@ -29,7 +29,6 @@
  */
 #include <dirent.h>
 #include <fcntl.h>
-#include <sys/inotify.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -48,152 +47,46 @@ RobotoneJoystick::RobotoneJoystick(const std::string & name)
 {
   RCLCPP_INFO(this->get_logger(), "Initiating RobotOne - RobotOne Joystick Node ...");
 
-  // Declare the parameters with no value
-  this->declare_parameter("topic_name", rclcpp::PARAMETER_STRING);
-  this->declare_parameter("dev", rclcpp::PARAMETER_STRING);
-  this->declare_parameter("debug", rclcpp::PARAMETER_BOOL);
-  this->declare_parameter("autorepeat_rate", rclcpp::PARAMETER_INTEGER);
-  this->declare_parameter("coalesce_interval", rclcpp::PARAMETER_INTEGER);
-  this->declare_parameter("deadzone", rclcpp::PARAMETER_DOUBLE);
+  // declare_parameter<T> does three things at once:
+  // 1. Declares the parameter and locks it to type T.
+  // 2. Sets a default value if the user didn't provide one.
+  // 3. Returns the value (either user-provided or default) immediately.
 
-  // Get parameters value
-  //  Get the value of "debug"
-  if (this->get_parameter("debug", config_.debug)) {
-    if (config_.debug.get_type() == rclcpp::ParameterType::PARAMETER_BOOL) {
-      RCLCPP_INFO_EXPRESSION(
-        this->get_logger(), config_.debug.get_value<bool>() == true, "Debug Mode: %s",
-        config_.debug.value_to_string().c_str());
-    } else {
-      RCLCPP_ERROR_EXPRESSION(
-        this->get_logger(),
-        config_.topic_name.get_type() == rclcpp::ParameterType::PARAMETER_NOT_SET,
-        "Parameter 'debug' is no set");
-    }
-  } else {
-    RCLCPP_ERROR(this->get_logger(), "Failed to get parameter 'debug'");
+  try {
+    config_.topic_name = this->declare_parameter<std::string>("topic_name", "robotone_joy");
+    config_.dev = this->declare_parameter<std::string>("dev", "/dev/input/js0");
+    config_.debug = this->declare_parameter<bool>("debug", false);
+    config_.autorepeat_rate = this->declare_parameter<int>("autorepeat_rate", 20);
+    config_.coalesce_interval = this->declare_parameter<int>("coalesce_interval", 100);
+    config_.deadzone = this->declare_parameter<double>("deadzone", 0.05);
+  } catch (const rclcpp::exceptions::ParameterAlreadyDeclaredException & e) {
+    RCLCPP_ERROR(this->get_logger(), "Parameter declaration failed: %s", e.what());
+    throw;  // Re-throw the exception to indicate failure in parameter declaration
   }
 
-  // Get the value of "topic_name"
-  if (this->get_parameter("topic_name", config_.topic_name)) {
-    if (config_.topic_name.get_type() == rclcpp::ParameterType::PARAMETER_STRING) {
-      RCLCPP_INFO_EXPRESSION(
-        this->get_logger(), config_.debug.get_value<bool>() == true, "Topic name is : %s",
-        config_.topic_name.as_string().c_str());
-    }
-  } else {
-    RCLCPP_ERROR(this->get_logger(), "Failed to get parameter 'topic_name'");
+  if (config_.debug) {
+    RCLCPP_INFO(this->get_logger(), "Debug mode is enabled.");
+    RCLCPP_INFO(this->get_logger(), "Topic name: %s", config_.topic_name.c_str());
+    RCLCPP_INFO(this->get_logger(), "Device path: %s", config_.dev.c_str());
+    RCLCPP_INFO(this->get_logger(), "Autorepeat rate: %d", config_.autorepeat_rate);
+    RCLCPP_INFO(this->get_logger(), "Coalesce interval: %d", config_.coalesce_interval);
+    RCLCPP_INFO(this->get_logger(), "Deadzone: %f", config_.deadzone);
   }
 
-  // Get the value of the "dev"
-  if (this->get_parameter("dev", config_.dev)) {
-    if (config_.dev.get_type() == rclcpp::ParameterType::PARAMETER_STRING) {
-      RCLCPP_INFO_EXPRESSION(
-        this->get_logger(), config_.debug.get_value<bool>() == true,
-        "Parameter 'dev' is set to: %s", config_.dev.value_to_string().c_str());
-    } else {
-      RCLCPP_ERROR_EXPRESSION(
-        this->get_logger(), config_.deadzone.get_type() == rclcpp::ParameterType::PARAMETER_NOT_SET,
-        "Parameter 'dev' is not set");
-    }
-  } else {
-    RCLCPP_ERROR(this->get_logger(), "Failed to get parameter 'dev'");
-  }
+  deadzone_scale_ = (config_.deadzone * 32767.0);
+  scale_ = static_cast<float>(-1.0 / (1.0 - config_.deadzone) / 32767.0);
 
-  // Get the value of the "coalesce_interval"
-  if (this->get_parameter("coalesce_interval", config_.coalesce_interval)) {
-    if (config_.coalesce_interval.get_type() == rclcpp::ParameterType::PARAMETER_INTEGER) {
-      RCLCPP_INFO_EXPRESSION(
-        this->get_logger(), config_.debug.get_value<bool>() == true,
-        "Parameter 'coalesce_interval' set to: %s",
-        config_.coalesce_interval.value_to_string().c_str());
-      RCLCPP_WARN_EXPRESSION(
-        this->get_logger(), config_.coalesce_interval.get_value<int>() < 0,
-        "Parameter coalesce_interval (%s) is less than 0, it is going to be set to 0",
-        config_.coalesce_interval.value_to_string().c_str());
-      if (config_.coalesce_interval.get_value<int>() < 0) {
-        this->set_parameters({rclcpp::Parameter("coalesce_interval", 0)});
-        this->get_parameter("coalesce_interval", config_.coalesce_interval);
-      }
-    } else {
-      RCLCPP_ERROR_EXPRESSION(
-        this->get_logger(),
-        config_.coalesce_interval.get_type() == rclcpp::ParameterType::PARAMETER_NOT_SET,
-        "Parameter 'coalesce_interval' is not set");
-    }
-  } else {
-    RCLCPP_ERROR(this->get_logger(), "Failed to get parameter 'coalesce_interval");
-  }
 
-  // Get the value of the "autorepeat_rate"
-  if (this->get_parameter("autorepeat_rate", config_.autorepeat_rate)) {
-    if (config_.autorepeat_rate.get_type() == rclcpp::ParameterType::PARAMETER_INTEGER) {
-      RCLCPP_INFO_EXPRESSION(
-        this->get_logger(), config_.debug.get_value<bool>() == true,
-        "Parameter 'autorepeat_rate' set to: %s",
-        config_.autorepeat_rate.value_to_string().c_str());
-      RCLCPP_WARN_EXPRESSION(
-        this->get_logger(), config_.autorepeat_rate.get_value<int>() < 0,
-        "Parameter autorepeat_rate (%s) is less than 0, it is going to be set to 0",
-        config_.autorepeat_rate.value_to_string().c_str());
-      RCLCPP_WARN_EXPRESSION(
-        this->get_logger(), config_.autorepeat_rate.get_value<int>() > 1000,
-        "Parameter autorepeat_rate (%s) is greater than 1000, it is going to be set to "
-        "1000",
-        config_.autorepeat_rate.value_to_string().c_str());
-      if (config_.autorepeat_rate.get_value<int>() < 0) {
-        this->set_parameters({rclcpp::Parameter("autorepeat_rate", 0)});
-        this->get_parameter("autorepeat_rate", config_.autorepeat_rate);
-      }
-      if (config_.autorepeat_rate.get_value<int>() > 1000) {
-        this->set_parameters({rclcpp::Parameter("autorepeat_rate", 1000)});
-        this->get_parameter("autorepeat_rate", config_.autorepeat_rate);
-      }
-    } else {
-      RCLCPP_ERROR_EXPRESSION(
-        this->get_logger(),
-        config_.autorepeat_rate.get_type() == rclcpp::ParameterType::PARAMETER_NOT_SET,
-        "Parameter 'autorepeat_rate' is not set");
-    }
-  } else {
-    RCLCPP_ERROR(this->get_logger(), "Failed to get parameter 'autorepeat_rate");
-  }
-
-  // Get the value of the "deadzone"
-  if (this->get_parameter("deadzone", config_.deadzone)) {
-    if (config_.deadzone.get_type() == rclcpp::ParameterType::PARAMETER_DOUBLE) {
-      RCLCPP_INFO_EXPRESSION(
-        this->get_logger(), config_.debug.get_value<bool>() == true,
-        "Parameter 'deadzone' value is: %s", config_.deadzone.value_to_string().c_str());
-      RCLCPP_WARN_EXPRESSION(
-        this->get_logger(), config_.deadzone.get_value<double>() < 0,
-        "Parameter deadzone (%s) is less than 0, it is going to be set to 0",
-        config_.deadzone.value_to_string().c_str());
-      if (config_.deadzone.get_value<double>() < 0) {
-        this->set_parameters({rclcpp::Parameter("deadzone", 0)});
-        this->get_parameter("deadzone", config_.deadzone);
-      } else {
-        RCLCPP_ERROR_EXPRESSION(
-          this->get_logger(),
-          config_.deadzone.get_type() == rclcpp::ParameterType::PARAMETER_NOT_SET,
-          "Parameter 'deadzone' is not set");
-      }
-    } else {
-      RCLCPP_ERROR(this->get_logger(), "Failed to get parameter 'deadzone'");
-    }
-
-    deadzone_scale_ = (config_.deadzone.get_value<double>() * 32767.0);
-    scale_ = static_cast<float>(-1.0 / (1.0 - config_.deadzone.get_value<double>()) / 32767.0);
-
-    // Initializes a timer to periodically call the JoystickUpdate() method.
-    update_timer_ = create_wall_timer(
-      std::chrono::milliseconds(config_.coalesce_interval.get_value<int>()),
+  // Initializes a timer to periodically call the JoystickUpdate() method.
+  update_timer_ = create_wall_timer(
+      std::chrono::milliseconds(config_.coalesce_interval),
       std::bind(&RobotoneJoystick::JoystickUpdate, this));
 
     // Setup the joystick publisher
-    joy_publisher_ =
-      this->create_publisher<sensor_msgs::msg::Joy>(config_.topic_name.as_string(), 10);
-  }
+  joy_publisher_ =
+    this->create_publisher<sensor_msgs::msg::Joy>(config_.topic_name, 10);
 }
+
 /**
  * @brief Destroy the Robotone Joystick:: Robotone Joystick object
  *
@@ -213,71 +106,37 @@ RobotoneJoystick::~RobotoneJoystick()
  */
 void RobotoneJoystick::OpenJoystick(Joystick & joystick, const std::string & joyPath)
 {
-  const char path[] = "/dev/input";
-  DIR * dev_dir;
-  struct dirent * entry;
-  struct stat stat_buffer;
+  if (joystick.is_connected) {
+    return; // Already connected
+  }
 
-  dev_dir = opendir(path);
-
-  // Check if the directory could be opened
-  if (dev_dir == nullptr) {
-    RCLCPP_ERROR(this->get_logger(), "Couldn't open %s: %s:", path, std::strerror(errno));
-    closedir(dev_dir);
+  // Directly attempt to open the specific device path in non-blocking mode
+  joystick.file = open(joyPath.c_str(), O_RDONLY | O_NONBLOCK);
+  if (joystick.file == -1) {
+    // Silently fail here, as the update loop handles logging the retry attempts
     return;
   }
 
-  // Iterate through each entry in the directory
-  while ((entry = readdir(dev_dir)) != nullptr) {
-    if (strncmp(entry->d_name, "js", 2) != 0) {
-      continue;
-    }
-    if (stat(joyPath.c_str(), &stat_buffer) == -1) {
-      continue;
-    }
-    joystick.file = open(joyPath.c_str(), O_RDONLY | O_NONBLOCK);
-    if (joystick.file == -1) {
-      continue;
-    }
-    // Retrieve the name of the joystick
-    if (ioctl(joystick.file, JSIOCGNAME(sizeof(joystick.name)), joystick.name) < 0) {
-      strncpy(joystick.name, "Unkown", sizeof(joystick_.name));
-    }
-
-    joystick.is_connected = true;
-
-    RCLCPP_INFO(this->get_logger(), "Found joystick: %s (%s).", joystick.name, joyPath.c_str());
+  // Retrieve joystick name
+  if (ioctl(joystick.file, JSIOCGNAME(sizeof(joystick.name)), joystick.name) < 0) {
+    strncpy(joystick.name, "Unknown", sizeof(joystick.name));
   }
 
-  // Set up axis properties if the joystick is connected
-  if (joystick.is_connected) {
-    // Retrieve axis information for the connected joystick
-    // Retrieve the number of supported Axes
-    if (ioctl(joystick.file, JSIOCGAXES, &joystick.num_axes) == -1) {
-      perror("JSIOCGAXES error");
-      RCLCPP_ERROR(this->get_logger(), "Failed to get the number of axes.");
-      closedir(dev_dir);
-      return;
-    }
-    if (ioctl(joystick.file, JSIOCGBUTTONS, &joystick.num_buttons) == -1) {
-      perror("JSIOCGBUTTONS error");
-      RCLCPP_ERROR(this->get_logger(), "Failed to get the number of buttons.");
-      closedir(dev_dir);
-      return;
-    }
-
-    robotone_joy_msg_.axes.resize(joystick_.num_axes);
-    robotone_joy_msg_.buttons.resize(joystick_.num_buttons);
-
-    RCLCPP_INFO(this->get_logger(), "Number of axes: %u", joystick.num_axes);
-    RCLCPP_INFO(this->get_logger(), "Number of buttons: %u", joystick.num_buttons);
+  // Retrieve axis/button counts
+  if (ioctl(joystick.file, JSIOCGAXES, &joystick.num_axes) == -1 ||
+    ioctl(joystick.file, JSIOCGBUTTONS, &joystick.num_buttons) == -1)
+  {
+    RCLCPP_ERROR(this->get_logger(), "Failed to get the number of axes/buttons.");
+    close(joystick.file);
+    return;
   }
-  // Log no found joystick device
-  RCLCPP_ERROR_EXPRESSION(
-    this->get_logger(), joystick.is_connected != true, "No connected joystick found: %s",
-    joyPath.c_str());
 
-  closedir(dev_dir);
+  // Pre-allocate the vectors to the correct size
+  robotone_joy_msg_.axes.assign(joystick.num_axes, 0.0);
+  robotone_joy_msg_.buttons.assign(joystick.num_buttons, 0);
+
+  joystick.is_connected = true;
+  RCLCPP_INFO(this->get_logger(), "Found joystick: %s (%s).", joystick.name, joyPath.c_str());
 }
 
 /**
@@ -296,38 +155,42 @@ void RobotoneJoystick::CloseJoystick(Joystick & joystick)
  * events.
  *
  */
-void RobotoneJoystick::ReadJoystickInput(Joystick * joystick, Config * config)
+void RobotoneJoystick::ReadJoystickInput(Joystick & joystick)
 {
-  ssize_t bytes = read(joystick->file, &joystick->event, sizeof(joystick->event));
+  joystick.has_axis_event = false;
+  joystick.has_buttons_event = false;
 
-  // Reset flags
-  joystick->has_axis_event = false;
-  joystick->has_buttons_event = false;
+  // Read all available events in the buffer (handles multiple events per tick)
+  while (true) {
+    ssize_t bytes = read(joystick.file, &joystick.event, sizeof(joystick.event));
 
-  // Check for errors
-  if (bytes == -1 && errno != EAGAIN) {
-    RCLCPP_ERROR(this->get_logger(), "Error reading joystick input: %s", std::strerror(errno));
-    return;
-  }
+    if (bytes == -1) {
+      if (errno == EAGAIN) {
+        break; // No more data to read right now (expected in non-blocking mode)
+      } else if (errno == ENODEV) {
+        // Device was unplugged
+        CloseJoystick(joystick);
+        break;
+      } else {
+        RCLCPP_ERROR(this->get_logger(), "Error reading joystick input: %s", std::strerror(errno));
+        break;
+      }
+    }
 
-  if (bytes == sizeof(joystick->event)) {
-    if (joystick->event.type & JS_EVENT_INIT) {
-      // Handle joystick initialization event
-      joystick_.is_initialized = true;
-    } else if (joystick->is_initialized) {
-      // Process joystick events after initialization
-      if (joystick->event.type & JS_EVENT_BUTTON) {
-        joystick->button_state[joystick->event.number] = joystick->event.value;
-        joystick->has_buttons_event = true;
-        // Debug
-        if (config->debug.get_value<bool>()) {
-          RCLCPP_INFO(
-            this->get_logger(), "Button %u %s", joystick->event.number,
-            joystick->event.value ? "pressed" : "released");
-        }
-      } else if (joystick->event.type & JS_EVENT_AXIS) {
-        // Apply deadzone to axis values
-        double axis_value = static_cast<double>(joystick->event.value);
+    if (bytes == sizeof(joystick.event)) {
+      if (joystick.event.type & JS_EVENT_INIT) {
+        joystick.is_initialized = true; // NOTE: This flag is set when the joystick is initialized,
+        // but it doesn't necessarily mean that the joystick is fully ready for use.
+        //Additional checks may be needed to confirm readiness.
+      }
+
+      if (joystick.event.type & JS_EVENT_BUTTON) {
+        joystick.button_state[joystick.event.number] = joystick.event.value;
+        joystick.has_buttons_event = true;
+
+      } else if (joystick.event.type & JS_EVENT_AXIS) {
+        // Apply deadzone and scaling calculation safely
+        double axis_value = static_cast<double>(joystick.event.value);
         if (axis_value > deadzone_scale_) {
           axis_value -= deadzone_scale_;
         } else if (axis_value < -deadzone_scale_) {
@@ -335,14 +198,14 @@ void RobotoneJoystick::ReadJoystickInput(Joystick * joystick, Config * config)
         } else {
           axis_value = 0.0;
         }
-        joystick->axes[joystick->event.number].value = static_cast<float>(axis_value * scale_);
-        joystick->has_axis_event = true;
-        // Debug
-        if (config->debug.get_value<bool>()) {
-          RCLCPP_INFO(
-            this->get_logger(), "Axis %u at position %f", joystick->event.number,
-            joystick->axes[joystick->event.number].value);
+
+        joystick.axes[joystick.event.number].value = static_cast<float>(axis_value * scale_);
+        // Invert axis if needed (often necessary for standard ROS coordinate frames)
+        if (joystick.event.number == 1 || joystick.event.number == 3) {
+          joystick.axes[joystick.event.number].value *= -1.0;
         }
+
+        joystick.has_axis_event = true;
       }
     }
   }
@@ -352,113 +215,67 @@ void RobotoneJoystick::ReadJoystickInput(Joystick * joystick, Config * config)
  * @brief Continuously monitors joystick events using inotify and processes
  * them.
  *
- * @note Update joystick signal scale and update get paramareters value procedures
- * it should handle any necessary processing or resource management related to
+ * @note it should handle any necessary processing or resource management related to
  * the joystick events.
  */
 void RobotoneJoystick::JoystickUpdate()
 {
-  int device_notify;
-  int watch_descriptor;
-  char buffer[4096];
-  struct inotify_event * event;
+  static rclcpp::Time last_pub = this->now();
   joystick_.is_initialized = false;
-  rclcpp::Time last_pub = this->now();
+  static int connection_attempts = 0;
+  bool should_publish = false;
 
-  device_notify = inotify_init1(IN_NONBLOCK);
 
-  if (device_notify == -1) {
-    RCLCPP_ERROR(this->get_logger(), "Error initializing inotify: %s", std::strerror(errno));
-    exit(EXIT_FAILURE);
-    return;  // Early exit if inotify fails
-  }
+    // We keep trying to connect until node shutdown or have a joystick connected.
+  if (!joystick_.is_connected) {
+    OpenJoystick(joystick_, config_.dev);
 
-  watch_descriptor =
-    inotify_add_watch(device_notify, "/dev/input", IN_ATTRIB | IN_DELETE | IN_DELETE_SELF);
-  if (watch_descriptor == -1) {
-    RCLCPP_ERROR(this->get_logger(), "Error adding inotify watch: %s", std::strerror(errno));
-    close(device_notify);
-    exit(EXIT_FAILURE);
-    return;  // Early exit if watch fails
-  }
-
-  // Look if there is any new connection
-  OpenJoystick(joystick_, config_.dev.as_string().c_str());
-
-  while (rclcpp::ok()) {
-    // We keep trying to connect every second until node shutdown or have a
-    // joystick connected.
-    while (!joystick_.is_connected) {
-      if (!rclcpp::ok()) {
-        goto shutdown;
+    if (!joystick_.is_connected) {
+      // Throttle the error message so it doesn't flood the terminal every 100ms
+      if (connection_attempts % 10 == 0) {
+        RCLCPP_WARN(this->get_logger(), "Waiting for joystick connection at: %s",
+          config_.dev.c_str());
       }
-
-      RCLCPP_INFO(
-        this->get_logger(), "Joystick not connected, trying to connect every second: %s",
-        config_.dev.as_string().c_str());
-      sleep(1.0);
-
-      OpenJoystick(joystick_, config_.dev.as_string().c_str());
+      connection_attempts++;
+      return;
+    } else {
+      connection_attempts = 0;
     }
 
-    if (joystick_.is_connected) {
-      event = reinterpret_cast<struct inotify_event *>(buffer);
+  }
 
-      RCLCPP_ERROR_EXPRESSION(
-        this->get_logger(), (event->mask & IN_DELETE || event->mask & IN_DELETE_SELF) == 1,
-        "Joystick connection error");
+  ReadJoystickInput(joystick_);
 
-      if (event->mask & IN_DELETE || event->mask & IN_DELETE_SELF) {
-        joystick_.is_connected = false;
-        close(device_notify);
-      } else {
-        ReadJoystickInput(&joystick_, &config_);
+  rclcpp::Time now = this->now();
 
-        if (joystick_.has_buttons_event || joystick_.has_axis_event) {
-          if (joystick_.has_buttons_event) {
-            if (joystick_.event.number >= robotone_joy_msg_.buttons.size()) {
-              // Resize the button vector and initialize new elements to 0.0
-              robotone_joy_msg_.buttons.resize(joystick_.event.number + 1, 0.0);
-            }
-            robotone_joy_msg_.buttons[joystick_.event.number] =
-              (joystick_.button_state[joystick_.event.number] ? 1 : 0);
-          }
-          if (joystick_.has_axis_event) {
-            if (joystick_.event.number >= robotone_joy_msg_.axes.size()) {
-              // Resize the axis vector and initialize new elements to 0.0
-              robotone_joy_msg_.axes.resize(joystick_.event.number + 1, 0.0);
-            }
-            robotone_joy_msg_.axes[joystick_.event.number] =
-              (joystick_.axes[joystick_.event.number].value);
-          }
-          robotone_joy_msg_.header.stamp = this->now();
-          robotone_joy_msg_.header.frame_id = config_.dev.as_string().c_str();
-          joy_publisher_->publish(robotone_joy_msg_);
-
-          last_pub = this->now();
-        }
-      }
-
-      if (config_.autorepeat_rate.get_value<int>() > 0) {
-        rclcpp::Time now = this->now();
-        rclcpp::Duration duration_ = now - last_pub;
-        if (
-          RCL_NS_TO_MS(duration_.nanoseconds()) >=
-          (1000 / config_.autorepeat_rate.get_value<int>())) {
-          robotone_joy_msg_.header.stamp = this->now();
-          robotone_joy_msg_.header.frame_id = config_.dev.as_string().c_str();
-          joy_publisher_->publish(robotone_joy_msg_);
-          last_pub = this->now();
-        }
-      }
-
-      if (!rclcpp::ok()) {
-        goto shutdown;
-      }
+  // Determine if we need to publish based on new events or autorepeat
+  if (joystick_.has_buttons_event || joystick_.has_axis_event) {
+    should_publish = true;
+  } else if (config_.autorepeat_rate > 0) {
+    auto duration_ms = (now - last_pub).nanoseconds() / 1000000;
+    if (duration_ms >= (1000.0 / config_.autorepeat_rate)) {
+      should_publish = true;
     }
   }
 
-shutdown:
-  RCLCPP_INFO(this->get_logger(), "Node %s shutdown", this->get_name());
-  close(device_notify);
+  // Build and publish the message
+  if (should_publish && joystick_.is_connected) {
+    for (size_t i = 0; i < robotone_joy_msg_.buttons.size(); ++i) {
+      robotone_joy_msg_.buttons[i] = joystick_.button_state[i] ? 1 : 0;
+    }
+    for (size_t i = 0; i < robotone_joy_msg_.axes.size(); ++i) {
+      robotone_joy_msg_.axes[i] = joystick_.axes[i].value;
+    }
+
+    robotone_joy_msg_.header.stamp = now;
+    robotone_joy_msg_.header.frame_id = "joy"; // Standard ROS convention is usually "joy"
+
+    joy_publisher_->publish(robotone_joy_msg_);
+    last_pub = now;
+
+    if (config_.debug && joystick_.has_buttons_event) {
+      RCLCPP_INFO(this->get_logger(), "Published Joy Msg");
+    }
+
+  }
 }
