@@ -19,12 +19,11 @@
  * @file robotone_joystick.cpp
  * @version 0.1.1
  * @date 2026-06-28
- * @note clean code and optmized
+ * @note clean code and optimized
  * @brief This file implements a node robotone_joystick_node to handle
  * joystick inputs for the Robotone project. It reads joystick
  * events->button_state and axes, manages device connections, and publishes the
- * data using ROS2 messages. Additionally, it handles feedback from the system
- * to c control joystick haptic responses.
+ * data using ROS2 messages.
  *
  */
 #include <dirent.h>
