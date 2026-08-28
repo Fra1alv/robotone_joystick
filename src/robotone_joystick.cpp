@@ -201,7 +201,7 @@ void RobotoneJoystick::ReadJoystickInput(Joystick & joystick)
         joystick.axes[joystick.event.number].value = static_cast<float>(axis_value * scale_);
         // Invert axis if needed (often necessary for standard ROS coordinate frames)
         if (joystick.event.number == 1 || joystick.event.number == 3) {
-          joystick.axes[joystick.event.number].value *= -1.0;
+          joystick.axes[joystick.event.number].value *= 1.0;
         }
 
         joystick.has_axis_event = true;
