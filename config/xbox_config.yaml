@@ -1,6 +1,9 @@
 robotone_joystick_node:
   ros__parameters:
     topic_name: /robotone_joystick
+    # We decided to have a defined device path for the joystick, so that we can use udev
+    # rules to set the correct permissions for the joystick device. This way,
+    # we don't have to run the node as root.
     dev: /dev/input/js2
     debug: false
     autorepeat_rate: 10 #Hz
