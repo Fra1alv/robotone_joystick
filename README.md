@@ -1,5 +1,9 @@
 # RobotOne Joystick Package
 
+ROS 2 Jazzy joystick interface for RobotOne, 
+providing configurable Xbox controller 
+input through sensor_msgs/msg/Joy.
+
 - [RobotOne Joystick Package](#robotone-joystick-package)
   - [Overview](#overview)
   - [Prerequisites](#prerequisites)
