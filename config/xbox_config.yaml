@@ -4,7 +4,8 @@ robotone_joystick_node:
     # We decided to have a defined device path for the joystick, so that we can use udev
     # rules to set the correct permissions for the joystick device. This way,
     # we don't have to run the node as root.
-    dev: /dev/input/js2
+    # Stable by-id name: jsN numbers change with other USB devices (js0 is the motherboard LEDs).
+    dev: /dev/input/by-id/usb-BDA_XB1_Classic_Controller_00001A11654B414A-joystick
     debug: false
     autorepeat_rate: 10 #Hz
     coalesce_interval: 1 #ms
