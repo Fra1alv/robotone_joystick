@@ -1,3 +1,5 @@
+"""Read the Xbox gamepad. Runs on the PC, started by robotone_remote_launch.py."""
+
 from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument
 from launch.substitutions import LaunchConfiguration, PathJoinSubstitution
@@ -38,7 +40,8 @@ def generate_launch_description():
         output='screen',
         arguments=['--ros-args', '--log-level', logger],
         remappings=[('/joy', '/robotone_joy')],
-        parameters=[config_filepath]
+        # The argument, not the fixed path, so that config_filepath:=... works.
+        parameters=[LaunchConfiguration('config_filepath')]
     )
 
     # Add the node to the launch description
