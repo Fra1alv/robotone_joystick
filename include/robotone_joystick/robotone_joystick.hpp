@@ -111,8 +111,8 @@ public:
    */
   struct Joystick
   {
-    static const int kMaxAxes = 32;     ///< Maximum number of axis supported.
-    static const int kMaxButtons = 32;  ///< Maximum number of buttons supported.
+    static constexpr int kMaxAxes = 32;     ///< Maximum number of axis supported.
+    static constexpr int kMaxButtons = 32;  ///< Maximum number of buttons supported.
 
     bool has_axis_event;             ///< Flag to indicate if an axis event ocurred.
     bool has_buttons_event;          ///< Flag to indicate if a button event ocurred.
