@@ -32,14 +32,13 @@ def generate_launch_description():
         )
     ])
 
-    # Define the joystick node with remappings and parameters
+    # The topic comes from topic_name in the settings file, not from a remapping
     joy_node = Node(
         package='robotone_joystick',
         executable='robotone_joystick_node',
         name='robotone_joystick_node',
         output='screen',
         arguments=['--ros-args', '--log-level', logger],
-        remappings=[('/joy', '/robotone_joy')],
         # The argument, not the fixed path, so that config_filepath:=... works.
         parameters=[LaunchConfiguration('config_filepath')]
     )

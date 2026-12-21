@@ -1,119 +1,113 @@
-# RobotOne Joystick Package
+# robotone_joystick
 
-ROS 2 Jazzy joystick interface for RobotOne, 
-providing configurable Xbox controller 
-input through sensor_msgs/msg/Joy.
+Reads the gamepad and publishes its sticks and buttons as `sensor_msgs/msg/Joy` on
+`/robotone_joystick`. It sends no drive commands: `robotone_teleop` turns the messages into speeds.
 
-- [RobotOne Joystick Package](#robotone-joystick-package)
-  - [Overview](#overview)
-  - [Prerequisites](#prerequisites)
-  - [Installation](#installation)
-  - [Configuration](#configuration)
-  - [Usage](#usage)
-  - [Directory Structure](#directory-structure)
-  - [Contributing](#contributing)
-  - [License](#license)
-  - [Contact](#contact)
+It runs where the gamepad is plugged in, normally the PC. Linux only, because it reads the kernel's
+joystick device (`/dev/input/js*`). ROS 2 Jazzy, C++.
 
+## Use
 
-## Overview
-The `robotone_joystick` is a ROS2 package that provides Joystick state. It enables users to interact with the robot using an Xbox controller for operation and testing. This package runs only on Linux system.
+For the real robot you do not start it alone. On the PC, this starts the gamepad, the teleop and
+RViz together:
 
-Key features include:
-- Crete Joystick node
-- Publish Joystick message (sensor_msgs/msg/joy)
-- Configurable joystick interface
-
-## Prerequisites
-Ensure the following dependencies are installed:
-- ROS2 (Humble or above)
-- Python 3
-
-
-## Installation
-
-1. Clone the repository into your ROS2 workspace:
-   ```bash
-   cd ~/ros2_ws/src
-   git clone https://github.com/fra1alv/robotone_joystick.git
-   ```
-
-2. Build the workspace:
-   ```bash
-   cd ~/ros2_ws
-   colcon build
-   source install/setup.bash
-   ```
-
-3. Verify the installation by listing available ROS2 packages:
-   ```bash
-   ros2 pkg list | grep robotone_joystick
-   ```
-
-## Configuration
-The `robotone_joystick` package uses a configuration file to setup an interface with a joystick and process its input, then publishes it joy meassage. The default configuration file is located at `config/xbox_config.yaml`.
-
-You can customize the parameters by editing this file:
-```yaml
-robotone_joystick_node:
-  ros__parameters:
-    topic_name: /robotone_joystick
-    dev: /dev/input/js0
-    debug: true
-    autorepeat_rate: 0   #Hz
-    coalesce_interval: 1 #ms
-    deadzone: 0.05
-
+```bash
+ros2 launch robotone_hardware robotone_remote_launch.py rviz:=true
 ```
-## Usage
 
-1. Launch the joystick node:
-   ```bash
-   ros2 launch robotone_joystick robotone_joystick_launch.py 
-   ```
-   Note: xBox controller is default in future we might have different controllers.
-2. Verify the node list
-   ```bash
-   ros2 node list
-   ```
-   Node: you must to find the node robotone_joystick_node
-3. List topics published by a node:
-    ```bash
-    ros2 node info /robotone_joystick_node
-4. Listen to the topic
-   ```bash
-   ros2 topic echo /robotone_joystick
-   ```
-   Note: Topic name can be set on the config file
+Alone, to check a gamepad:
 
-## Directory Structure
+```bash
+ros2 launch robotone_joystick robotone_joystick_launch.py
+ros2 topic echo /robotone_joystick        # move a stick: the numbers change
+```
+
+| Launch argument | Default | Meaning |
+|---|---|---|
+| `config_filepath` | `config/xbox_config.yaml` | Another settings file |
+| `log_level` | `info` | `debug` for more messages |
+
+## What it publishes
+
+`/robotone_joystick` (`sensor_msgs/msg/Joy`, frame `joy`):
+
+- `axes`: one number per stick direction or trigger, from -1 to 1. Stick forward or to the left is
+  positive, as with the ROS `joy` driver. A released trigger is 1, a fully pressed one is -1.
+- `buttons`: 1 while pressed, 0 when not.
+
+How many there are comes from the gamepad: the Xbox controller used here has 8 axes and 11 buttons.
+Which stick drives and which button enables is set in `robotone_teleop`, not here.
+
+A message goes out whenever something changed, and 10 times a second when nothing did. The robot
+uses this to know that the gamepad is still there: when the messages stop, the goal is cancelled and
+he stops.
+
+## Settings
+
+`config/xbox_config.yaml`:
+
+| Setting | Value | Meaning |
+|---|---|---|
+| `topic_name` | `/robotone_joystick` | Topic of the messages. The teleop and the navigation listen to this name |
+| `dev` | `/dev/input/by-id/usb-...-joystick` | The gamepad's device, see below |
+| `autorepeat_rate` | `10` | Repeat the last state this often, in Hz. `0`: only when something changed |
+| `coalesce_interval` | `1` | How often the device is read, in ms. Changes within this time go out as one message |
+| `deadzone` | `0.05` | Part of the stick travel around the centre that counts as 0 |
+| `debug` | `false` | Print the settings at start and a line for every button message |
+
+`dev` has no default: without it the node does not start. It also refuses to start, and says which
+setting is wrong, with a `deadzone` outside 0 to less than 1, a `coalesce_interval` below 1, a
+negative `autorepeat_rate`, or a value of the wrong kind (`10.0` where `10` is expected).
+
+### Another gamepad
+
+`dev` holds the name of one particular controller, with its serial number. With another gamepad,
+plug it in, look for its name and write it into `dev`:
+
+```bash
+ls /dev/input/by-id/ | grep -- '-joystick$'
+```
+
+Take the entry that ends in `-joystick`, not `-event-joystick`. Use this by-id name and not
+`/dev/input/js0`: the number changes with the other USB devices (on this PC `js0` is the LED
+controller of the motherboard).
+
+## When the gamepad is missing
+
+The node keeps running, publishes nothing and prints `Waiting for joystick connection at: ...`
+every 5 seconds. It opens the gamepad by itself when it appears. Check then:
+
+- Is it plugged in, and does `ls /dev/input/by-id/` show it?
+- Does `dev` in the settings file hold exactly that name?
+
+When reading the gamepad fails in any way, the node closes it, forgets the old stick and button
+values and opens it again. It never repeats values from before the fault.
+
+## Files
+
 ```plaintext
 robotone_joystick/
-├── config/                             # Configuration files
-│   └── xbox_config.yaml
-├── include/                            # header files
-│   └── robotone_joystick/
-│       └── robotone_joystick.hpp/
-├── launch/                             # Launch files
-│   └── robotone_joystick_launch.py
-├── src/                                #Source code
-│   └── robotone_joystick_node.hpp
-│       └── robotone_joystick,cpp           
+├── config/xbox_config.yaml                           # Settings
+├── include/robotone_joystick/robotone_joystick.hpp   # The node's class
+├── launch/robotone_joystick_launch.py                # Starts the node with the settings
+├── src/robotone_joystick.cpp                         # Open, read, publish
+├── src/robotone_joystick_node.cpp                    # main()
+├── test/test_scale_axis.cpp                          # Test of the deadzone and scaling
 ├── CMakeLists.txt
-├── LICENSE
-├── package.xml                         # ROS2 package manifest
-└── README.md                           
+└── package.xml
 ```
-## Contributing
-Contributions are welcome! Please follow these steps:
-1. Fork the repository.
-2. Create a new branch for your feature or bug fix.
-3. Submit a pull request with a detailed description of your changes.
+
+## Build and check
+
+In the workspace folder:
+
+```bash
+colcon build --packages-select robotone_joystick
+colcon test --packages-select robotone_joystick && colcon test-result --verbose
+```
+
+The tests check the deadzone and scaling arithmetic and the code style. They do not need a gamepad.
 
 ## License
-This project is licensed under the [GPLv3 License](/LICENSE).
 
-## Contact
-For support or questions, feel free to reach out:
-- Email: alonsofra1alv@gmail.com
-- GitHub: [Fra1alv](https://github.com/fra1alv)
+GPL-3.0-or-later, see [LICENSE](LICENSE).
